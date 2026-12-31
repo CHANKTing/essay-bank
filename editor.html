@@ -783,6 +783,60 @@
             font-size: 0.84rem;
         }
 
+    
+        .inline-img-block {
+            margin: 14px 0;
+            text-align: center;
+        }
+        .inline-img-block.align-left {
+            text-align: left;
+        }
+        .inline-img-block.align-right {
+            text-align: right;
+        }
+        .inline-img-block img {
+            max-width: 100%;
+            height: auto;
+            border-radius: 8px;
+            border: 1px solid var(--border-color);
+            box-shadow: 0 2px 4px rgba(28, 25, 23, 0.06);
+        }
+        .inline-img-caption {
+            margin-top: 6px;
+            font-size: 0.86rem;
+            color: var(--text-muted);
+        }
+        .insert-img-toolbar {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            align-items: center;
+            margin-bottom: 8px;
+        }
+        .preview-item .img-meta-row {
+            margin-top: 6px;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            font-size: 0.78rem;
+            text-align: left;
+        }
+        .preview-item .img-meta-row select,
+        .preview-item .img-meta-row input {
+            width: 100%;
+            padding: 3px 6px;
+            font-size: 0.78rem;
+            border: 1px solid var(--border-color);
+            border-radius: 4px;
+            background: #fff;
+            color: var(--text-main);
+        }
+        .preview-item .img-actions-row {
+            display: flex;
+            gap: 4px;
+            margin-top: 6px;
+        }
+
     </style>
 </head>
 <body>
@@ -855,8 +909,15 @@
                 </div>
 
                 <div class="form-group">
-                    <label for="f-body">題目說明與寫作引導內容</label>
-                    <textarea id="f-body" placeholder="請輸入題目敘述、說明與引導文字..." required></textarea>
+                    <label for="f-body">題目說明與寫作引導內容（可用 <code>[[IMG:0]]</code> 控制圖片出現在文字間）</label>
+                    <div class="insert-img-toolbar">
+                        <button type="button" class="btn btn-outline btn-sm" onclick="insertSelectedImageAtCursor()">⤵️ 在游標處插入圖片標記</button>
+                        <select id="f-insert-img-idx" style="padding:4px 8px; border:1px solid var(--border-color); border-radius:6px; font-size:0.84rem;">
+                            <option value="0">第 1 張圖片 [[IMG:0]]</option>
+                        </select>
+                        <span class="hint-text">提示：上傳或貼上圖片後，可直接點圖片下方的「插入文字間」放到指定段落之間。</span>
+                    </div>
+                    <textarea id="f-body" placeholder="請輸入題目敘述、說明與引導文字...&#10;例如：&#10;第一段說明&#10;[[IMG:0]]&#10;第二段引導" required></textarea>
                 </div>
 
                 <div class="form-group">
@@ -1382,6 +1443,93 @@
             detailEl.style.display = 'block';
         }
 
+
+        function getImageSrc(imgEntry) {
+            if (typeof imgEntry === 'string') return imgEntry;
+            return (imgEntry && imgEntry.src) || '';
+        }
+
+        function getImageAlign(imgEntry) {
+            if (imgEntry && typeof imgEntry === 'object' && imgEntry.align) return imgEntry.align;
+            return 'center';
+        }
+
+        function getImageCaption(imgEntry) {
+            if (imgEntry && typeof imgEntry === 'object' && imgEntry.caption) return imgEntry.caption;
+            return '';
+        }
+
+        function insertImageTokenAtCursor(index) {
+            const textarea = document.getElementById('f-body');
+            if (!textarea) return;
+            const token = `[[IMG:${index}]]`;
+            const start = textarea.selectionStart ?? textarea.value.length;
+            const end = textarea.selectionEnd ?? textarea.value.length;
+            const before = textarea.value.slice(0, start);
+            const after = textarea.value.slice(end);
+            const prefix = (before && !before.endsWith('\n')) ? '\n' : '';
+            const suffix = (after && !after.startsWith('\n')) ? '\n' : '';
+            textarea.value = before + prefix + token + suffix + after;
+            const cursorPos = (before + prefix + token + suffix).length;
+            textarea.focus();
+            textarea.setSelectionRange(cursorPos, cursorPos);
+        }
+
+        function renderInlineImageElement(imgEntry, altText, idx) {
+            const src = getImageSrc(imgEntry);
+            if (!src) return '';
+            const align = getImageAlign(imgEntry);
+            const caption = getImageCaption(imgEntry);
+            const capHtml = caption ? `<div class="inline-img-caption">${escapeHtml(caption)}</div>` : '';
+            return `<div class="inline-img-block align-${align}" data-img-index="${idx}"><img src="${src}" alt="${escapeHtml(altText)} 附圖 ${idx + 1}">${capHtml}</div>`;
+        }
+
+        function renderBodyWithInlineImages(bodyStr, images, titleText) {
+            const imgList = Array.isArray(images) ? images : [];
+            const usedIndices = new Set();
+            const rawLines = String(bodyStr || '').split('\n');
+            const parts = [];
+
+            rawLines.forEach(line => {
+                const trimmed = line.trim();
+                const tokenMatch = trimmed.match(/^\[\[IMG:(\d+)\]\]$/);
+                if (tokenMatch) {
+                    const idx = Number(tokenMatch[1]);
+                    if (idx >= 0 && idx < imgList.length) {
+                        usedIndices.add(idx);
+                        parts.push(renderInlineImageElement(imgList[idx], titleText, idx));
+                        return;
+                    }
+                }
+                if (trimmed.startsWith('【原檔含')) {
+                    parts.push(`<div class="img-note">🖼️ ${escapeHtml(trimmed.replace(/^【|】$/g, ''))}</div>`);
+                    return;
+                }
+                const segments = line.split(/(\[\[IMG:\d+\]\])/g);
+                const segHtml = segments.map(seg => {
+                    const m = seg.match(/^\[\[IMG:(\d+)\]\]$/);
+                    if (m) {
+                        const idx = Number(m[1]);
+                        if (idx >= 0 && idx < imgList.length) {
+                            usedIndices.add(idx);
+                            return renderInlineImageElement(imgList[idx], titleText, idx);
+                        }
+                    }
+                    return escapeHtml(seg);
+                }).join('');
+                parts.push(segHtml);
+            });
+
+            const leftover = [];
+            imgList.forEach((imgEntry, idx) => {
+                if (!usedIndices.has(idx)) {
+                    leftover.push(renderInlineImageElement(imgEntry, titleText, idx));
+                }
+            });
+            const leftoverHtml = leftover.length ? `<div class="card-images">${leftover.join('')}</div>` : '';
+            return parts.join('\n') + leftoverHtml;
+        }
+
         function formatBodyHtml(bodyStr) {
             return String(bodyStr || '').split('\n').map(line => {
                 const escaped = escapeHtml(line);
@@ -1413,10 +1561,6 @@
                         hasAny = true;
                         const id = makeId(year, term);
                         const code = item.code || makeCode(year, term);
-                        const imagesHtml = (item.images && item.images.length > 0)
-                            ? `<div class="card-images">${item.images.map(src => `<img src="${src}" alt="${escapeHtml(item.title)} 附圖">`).join('')}</div>`
-                            : '';
-
                         html += `
                         <article id="${id}" class="topic-card">
                             <div class="card-header">
@@ -1426,8 +1570,7 @@
                                 </div>
                                 <h3 class="card-title">${escapeHtml(item.title)}</h3>
                             </div>
-                            <div class="card-body">${formatBodyHtml(item.body)}</div>
-                            ${imagesHtml}
+                            <div class="card-body">${renderBodyWithInlineImages(item.body, item.images, item.title)}</div>
                             <div class="card-footer">
                                 <a href="#summary-table" class="back-to-table">↑ 回到上方表格</a>
                                 <button type="button" class="btn btn-outline btn-sm editor-only" onclick="editTopic('${escapeHtml(year)}', '${escapeHtml(term)}')">✏️ 修正此題／上傳圖片</button>
@@ -1454,10 +1597,6 @@
             const holder = document.getElementById('archive-topic-cards');
             const gradeCls = term.startsWith('一') ? 'g1' : 'g2';
             const code = item.code || makeCode(year, term);
-            const imagesHtml = (item.images && item.images.length > 0)
-                ? `<div class="card-images">${item.images.map(src => `<img src="${src}" alt="${escapeHtml(item.title)} 附圖">`).join('')}</div>`
-                : '';
-
             holder.innerHTML = `
                 <section class="grade-block ${gradeCls}">
                     <h2 class="grade-title ${gradeCls}"><span>較早學年度題目內容（${escapeHtml(year)}學年度）</span></h2>
@@ -1469,8 +1608,7 @@
                             </div>
                             <h3 class="card-title">${escapeHtml(item.title)}</h3>
                         </div>
-                        <div class="card-body">${formatBodyHtml(item.body)}</div>
-                        ${imagesHtml}
+                        <div class="card-body">${renderBodyWithInlineImages(item.body, item.images, item.title)}</div>
                         <div class="card-footer">
                             <a href="#summary-table" class="back-to-table">↑ 回到上方表格</a>
                             <button type="button" class="btn btn-outline btn-sm editor-only" onclick="editTopic('${escapeHtml(year)}', '${escapeHtml(term)}')">✏️ 修正此題／上傳圖片</button>
@@ -1543,15 +1681,41 @@
         }
 
         function addImageFiles(fileList) {
-            Array.from(fileList || []).forEach(file => {
-                if (!file.type || !file.type.startsWith('image/')) return;
+            const files = Array.from(fileList || []).filter(file => file.type && file.type.startsWith('image/'));
+            if (files.length === 0) return;
+            const wasEmpty = tempImages.length === 0;
+            let loadedCount = 0;
+            files.forEach(file => {
                 const reader = new FileReader();
                 reader.onload = function(e) {
-                    tempImages.push(e.target.result);
+                    const idx = tempImages.length;
+                    tempImages.push({ src: e.target.result, align: 'center', caption: '' });
+                    loadedCount++;
                     renderImagePreviews();
+                    if (wasEmpty && loadedCount === 1) {
+                        insertImageTokenAtCursor(idx);
+                    }
                 };
                 reader.readAsDataURL(file);
             });
+        }
+
+        function insertSelectedImageAtCursor() {
+            const sel = document.getElementById('f-insert-img-idx');
+            const idx = sel ? Number(sel.value) : 0;
+            if (!tempImages[idx]) {
+                alert('請先上傳或貼上圖片，再插入至文字間。');
+                return;
+            }
+            insertImageTokenAtCursor(idx);
+        }
+
+        function updateTempImageMeta(idx, field, val) {
+            if (!tempImages[idx]) return;
+            if (typeof tempImages[idx] === 'string') {
+                tempImages[idx] = { src: tempImages[idx], align: 'center', caption: '' };
+            }
+            tempImages[idx][field] = val;
         }
 
         function handleImageUpload(event) {
@@ -1600,13 +1764,37 @@
 
         function renderImagePreviews() {
             const list = document.getElementById('image-preview-list');
+            const sel = document.getElementById('f-insert-img-idx');
+            if (sel) {
+                if (tempImages.length === 0) {
+                    sel.innerHTML = '<option value="0">尚無圖片</option>';
+                } else {
+                    sel.innerHTML = tempImages.map((_, i) => `<option value="${i}">第 ${i + 1} 張 [[IMG:${i}]]</option>`).join('');
+                }
+            }
             if (!list) return;
-            list.innerHTML = tempImages.map((src, idx) => `
+            list.innerHTML = tempImages.map((imgEntry, idx) => {
+                const src = getImageSrc(imgEntry);
+                const align = getImageAlign(imgEntry);
+                const caption = getImageCaption(imgEntry);
+                return `
                 <div class="preview-item">
                     <img src="${src}" alt="預覽圖片 ${idx + 1}">
                     <button type="button" class="remove-img-btn" title="移除圖片" onclick="removeTempImage(${idx})">×</button>
+                    <div class="img-meta-row">
+                        <select onchange="updateTempImageMeta(${idx}, 'align', this.value)">
+                            <option value="center"${align === 'center' ? ' selected' : ''}>置中對齊</option>
+                            <option value="left"${align === 'left' ? ' selected' : ''}>靠左對齊</option>
+                            <option value="right"${align === 'right' ? ' selected' : ''}>靠右對齊</option>
+                        </select>
+                        <input type="text" placeholder="圖說（選填）" value="${escapeHtml(caption)}" oninput="updateTempImageMeta(${idx}, 'caption', this.value)">
+                    </div>
+                    <div class="img-actions-row">
+                        <button type="button" class="btn btn-outline btn-sm" style="width:100%; justify-content:center;" onclick="insertImageTokenAtCursor(${idx})">⤵️ 插入文字間 [[IMG:${idx}]]</button>
+                    </div>
                 </div>
-            `).join('');
+            `;
+            }).join('');
         }
 
         function removeTempImage(idx) {
